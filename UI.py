@@ -3,6 +3,8 @@ import os
 import math
 import time
 import tempfile
+import shutil
+import subprocess
 from pathlib import Path
 from collections import Counter
 from typing import Tuple, Optional
@@ -10,31 +12,86 @@ from typing import Tuple, Optional
 import cv2
 import gradio as gr
 
-# ------------------------------
-# Bu fonksiyonla videoyu işliyorum:
-# - YOLO modelimi yüklüyorum
-# - Kare kare tahmin alıyorum
-# - Kutuları çiziyorum (etiketleri gösteriyorum)
-# - En sık görülen sınıfı sayıyorum
-# - İstersem Gemini + TTS ile kısa teknik bilgi üretip videoya gömüyorum
-# ------------------------------
-def process_video(
-    video_file: str | Path,              # İşleyeceğim video dosyasının yolu
-    weights_file: str | Path,            # Kendi YOLO .pt ağırlığım
-    img_size: int = 640,                 # Giriş boyutunu burada ayarlıyorum
-    conf_thr: float = 0.5,               # Model ne kadar emin olmalı (confidence)
-    iou_thr: float = 0.45,               # Kutu çakışmalarını budamak için IoU eşiğim
-    device_sel: str = "auto",            # "auto" (varsa GPU), "cpu" ya da "cuda:0"
-    use_gemini: bool = True,             # Gemini’den kısa teknik özet almak istiyor muyum?
-    gemini_api_key: str = "",            # Gemini anahtarımı buradan veriyorum (boşsa atlıyorum)
-    tts_lang: str = "en",                # TTS dilini seçiyorum
-    embed_tts: bool = True,              # Üretilen sesi videoya gömeyim mi?
-    mix_with_original: bool = False,     # Orijinal ses varsa %30 karıştırayım mı?
-    progress: gr.Progress | None = None, # Gradio progress bar (varsa güncelliyorum)
-) -> Tuple[str, str, Optional[str]]:
-    """Döndürdüğüm değerler: (bilgi_metni, çıktı_video_path, tts_mp3_path_veya_None)."""
+# (OPSİYONEL) FFmpeg yolu — senin kurulumun:
+os.environ["FFMPEG_BIN"] = r"C:\Users\visea\Desktop\ffmpeg.exe"
 
-    # Girdi yollarını kontrol ediyorum
+# ==============================
+# Dil haritası (Gemini cevabı + TTS)
+# ==============================
+LANG_CHOICES = [
+    ("English", "en"), ("Turkish", "tr"), ("German", "de"), ("French", "fr"), ("Spanish", "es"),
+    ("Italian", "it"), ("Portuguese", "pt"), ("Polish", "pl"), ("Russian", "ru"), ("Arabic", "ar"),
+]
+LANG_NAME_BY_CODE = {code: name for name, code in LANG_CHOICES}
+
+# ==============================
+# FFmpeg yardımcıları
+# ==============================
+def _resolve_ffmpeg() -> Optional[str]:
+    # 0) Env ile verilmiş mi?
+    env_path = os.environ.get("FFMPEG_BIN")
+    if env_path and Path(env_path).exists():
+        return env_path
+    # 1) PATH içinde mi?
+    which = shutil.which("ffmpeg")
+    if which:
+        return which
+    # 2) Olası yollar (kendine göre ekleyebilirsin)
+    candidates = [
+        r"C:\Users\visea\Desktop\ffmpeg.exe",
+        r"C:\ffmpeg\bin\ffmpeg.exe",
+        r"C:\Users\visea\Downloads\ffmpeg\bin\ffmpeg.exe",
+    ]
+    for c in candidates:
+        if Path(c).exists():
+            return c
+    return None
+
+def _ffprobe_duration(ffmpeg_bin: str, path: str) -> float:
+    """Dosya süresi (saniye)."""
+    ffprobe = ffmpeg_bin.replace("ffmpeg", "ffprobe")
+    p = subprocess.run(
+        [ffprobe, "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=nk=1:nw=1", path],
+        capture_output=True, text=True
+    )
+    try:
+        return float(p.stdout.strip())
+    except Exception:
+        return 0.0
+
+def _has_audio(ffmpeg_bin: str, path: str) -> bool:
+    """İlk audio stream var mı?"""
+    ffprobe = ffmpeg_bin.replace("ffmpeg", "ffprobe")
+    p = subprocess.run(
+        [ffprobe, "-v", "error", "-select_streams", "a:0",
+         "-show_entries", "stream=index", "-of", "csv=p=0", path],
+        capture_output=True, text=True
+    )
+    return p.returncode == 0 and p.stdout.strip() != ""
+
+# ==============================
+# Ana işlem fonksiyonu
+# ==============================
+def process_video(
+    video_file: str | Path,              # Girdi video yolu
+    weights_file: str | Path,            # YOLO .pt
+    img_size: int = 640,
+    conf_thr: float = 0.5,
+    iou_thr: float = 0.45,
+    device_sel: str = "auto",
+    use_gemini: bool = True,
+    gemini_api_key: str = "",
+    tts_lang: str = "en",
+    embed_tts: bool = True,
+    mix_with_original: bool = False,
+    tts_fit_mode: str = "trim",          # <<< YENİ: "trim" (kırp+fade) veya "extend" (videoyu uzat)
+    progress: gr.Progress | None = None,
+) -> Tuple[str, str, Optional[str]]:
+    """
+    Dönüş: (bilgi_metni, çıktı_video_path, tts_mp3_path_veya_None)
+    """
+    # Girdiler
     video_path = Path(str(video_file))
     if not video_path.exists():
         raise gr.Error(f"Input video not found: {video_path}")
@@ -43,7 +100,7 @@ def process_video(
     if not weights_path.exists():
         raise gr.Error(f"YOLO weights (.pt) not found: {weights_path}")
 
-    # Cihaz seçimimi yapıyorum (CUDA varsa 0. GPU, yoksa CPU)
+    # Cihaz seçimi
     if device_sel == "auto":
         try:
             import torch
@@ -52,23 +109,23 @@ def process_video(
             device = "cpu"
     elif device_sel == "cpu":
         device = "cpu"
-    else:  # "cuda:0" vb.
+    else:
         try:
             device = int(device_sel.split(":")[1])
         except Exception:
             device = 0
 
-    # Çıkışları geçici bir klasöre yazıyorum (temiz kalması için)
+    # Çalışma klasörü
     workdir = Path(tempfile.mkdtemp(prefix="yolo_ui_"))
     output_video = workdir / (video_path.stem + "_yolo.mp4")
     tts_path = workdir / "aircraft_info.mp3"
 
-    # Modelimi yüklüyorum
+    # YOLO yükle
     if progress: progress(0.02, desc="Loading YOLO model…")
     from ultralytics import YOLO
     model = YOLO(str(weights_path))
 
-    # Sınıf isimlerine ihtiyaç duyuyorum (sayım için)
+    # Sınıf isimleri
     names = getattr(model.model, "names", None) or getattr(model, "names", {})
     def id2name(cls_id: int) -> str:
         if isinstance(names, dict):
@@ -78,7 +135,7 @@ def process_video(
         except Exception:
             return str(int(cls_id))
 
-    # Videoyu açıp çıktı writer’ını hazırlıyorum
+    # Video aç/yaz
     if progress: progress(0.04, desc="Opening video…")
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
@@ -89,12 +146,14 @@ def process_video(
     w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
+    # Not: OpenCV mp4v yazar → sonra FFmpeg ile H.264'e çeviriyoruz (tarayıcı uyumu için)
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     out = cv2.VideoWriter(str(output_video), fourcc, fps, (w, h))
     if not out.isOpened():
+        cap.release()
         raise gr.Error("Failed to open VideoWriter for output.")
 
-    # Sayaçlarımı ve zamanlamayı hazırlıyorum
+    # Döngü
     label_counter = Counter()
     prev_t = time.time()
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
@@ -102,7 +161,6 @@ def process_video(
 
     if progress: progress(0.06, desc="Processing frames…")
 
-    # Kare kare ilerleyip tahmin alıyorum
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -110,56 +168,45 @@ def process_video(
         frame_idx += 1
 
         results = model.predict(
-            source=frame,
-            imgsz=img_size,
-            conf=conf_thr,
-            iou=iou_thr,
-            device=device,
-            verbose=False,
+            source=frame, imgsz=img_size, conf=conf_thr, iou=iou_thr,
+            device=device, verbose=False
         )
         r = results[0]
 
-        # Eğer bu karede kutular varsa çiziyorum ve sayıyorum
         if r.boxes is not None and len(r.boxes) > 0:
             boxes = r.boxes
-
-            # Tüm kutuları çiziyorum ve etiketi yazıyorum (sahne üzerinde görmek için)
             for i in range(len(boxes)):
                 x1, y1, x2, y2 = boxes.xyxy[i].int().tolist()
                 conf = float(boxes.conf[i])
                 cls_id = int(boxes.cls[i])
                 label = f"{id2name(cls_id)} {conf:.2f}"
                 cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
-                (tw, th), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+                (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
                 y_text = max(0, y1 - th - 6)
                 cv2.rectangle(frame, (x1, y_text), (x1 + tw + 6, y_text + th + 6), (0, 255, 0), -1)
                 cv2.putText(frame, label, (x1 + 3, y_text + th),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2, cv2.LINE_AA)
 
-            # Bu karede en yüksek güvene sahip sınıfa 1 oy veriyorum
             best_i = int(boxes.conf.argmax())
             best_cls = int(boxes.cls[best_i])
             label_counter[id2name(best_cls)] += 1
 
-        # Ekrana canlı FPS bilgisini yazıyorum (takip için)
         now = time.time()
         fps_live = 1.0 / max(1e-6, (now - prev_t))
         prev_t = now
         cv2.putText(frame, f"FPS: {fps_live:.1f}", (10, 30),
                     cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2, cv2.LINE_AA)
 
-        # Bu kareyi çıktı videoya yazıyorum
         out.write(frame)
 
-        # Uzun videolarda ilerleme çubuğunu güncelliyorum
         if progress and total_frames > 0 and frame_idx % 10 == 0:
-            progress(0.06 + 0.9 * (frame_idx / total_frames), desc=f"Processing… {frame_idx}/{total_frames}")
+            progress(0.06 + 0.9 * (frame_idx / total_frames),
+                     desc=f"Processing… {frame_idx}/{total_frames}")
 
-    # Kaynakları kapatıyorum
     cap.release()
     out.release()
 
-    # En sık görülen sınıfı raporluyorum
+    # En sık sınıf
     if not label_counter:
         info_text = "No detections counted; cannot build prompt."
         most_label = None
@@ -167,32 +214,34 @@ def process_video(
         most_label, count = label_counter.most_common(1)[0]
         info_text = f"Most frequent class: {most_label} (frames: {count})\n"
 
-    # İstersem Gemini’den kısa teknik bilgi çekip TTS üretiyorum ve videoya gömüyorum
+    # Gemini + TTS
     tts_file_to_return: Optional[str] = None
     if use_gemini and most_label:
         if not gemini_api_key:
             info_text += "\nGemini API key not provided; skipping specs."
         else:
-            if progress: progress(desc="Querying Gemini…")
-            import google.generativeai as genai
-            genai.configure(api_key=gemini_api_key)
-            gmodel = genai.GenerativeModel("gemini-1.5-flash")
-            prompt = (
-                f"Give me the maximum speed, internal fuel (or oil if only that is public), "
-                f"and service ceiling for the aircraft {most_label}. If exact data is "
-                f"classified or varies by variant, give a reasonable public range and note that. "
-                f"Be brief. The target audience is a pilot. Do not use asterisks."
-            )
             try:
+                if progress: progress(desc="Querying Gemini…")
+                import google.generativeai as genai
+                genai.configure(api_key=gemini_api_key)
+                gmodel = genai.GenerativeModel("gemini-1.5-flash")
+                resp_lang_name = LANG_NAME_BY_CODE.get(tts_lang or "en", "English")
+                prompt = (
+                    f"Answer strictly in {resp_lang_name}. "
+                    f"Give the maximum speed, internal fuel (or oil if only that is public), "
+                    f"and service ceiling for the aircraft {most_label}. "
+                    f"If exact data is classified or varies by variant, give a reasonable public range and note that. "
+                    f"Be brief. The target audience is a pilot. Do not use asterisks."
+                )
                 response = gmodel.generate_content(prompt)
-                answer = (response.text or "").strip()
+                answer = (getattr(response, "text", "") or "").strip()
             except Exception as e:
                 answer = f"Gemini error: {e}"
             info_text += "\n\n" + answer
 
-            # Bu metni TTS ile mp3’e çeviriyorum
-            if progress: progress(desc="Generating TTS…")
+            # TTS
             try:
+                if progress: progress(desc="Generating TTS…")
                 from gtts import gTTS
                 tts = gTTS(answer, lang=tts_lang or "en")
                 tts.save(str(tts_path))
@@ -200,50 +249,109 @@ def process_video(
             except Exception as e:
                 info_text += f"\nTTS error: {e}"
 
-            # İstersem TTS’yi videoya gömüyorum (FFmpeg/MoviePy ile)
-            if embed_tts and tts_file_to_return and Path(tts_file_to_return).exists():
+    # FFmpeg ile TTS'yi videoya gömme
+    ffmpeg_bin = _resolve_ffmpeg()
+    if embed_tts and tts_file_to_return and Path(tts_file_to_return).exists():
+        if not ffmpeg_bin:
+            info_text += "\nFFmpeg not found (add to PATH or set FFMPEG_BIN). Skipping embedding."
+        else:
+            try:
                 if progress: progress(desc="Embedding audio…")
-                try:
-                    # MoviePy’nin FFmpeg’i bulmasını kolaylaştırıyorum
-                    try:
-                        import imageio_ffmpeg
-                        os.environ["IMAGEIO_FFMPEG_EXE"] = imageio_ffmpeg.get_ffmpeg_exe()
-                    except Exception:
-                        pass
 
-                    from moviepy.editor import VideoFileClip, AudioFileClip, CompositeAudioClip
-                    clip = VideoFileClip(str(output_video))
-                    tts_clip = AudioFileClip(tts_file_to_return)
-                    if mix_with_original and clip.audio is not None:
-                        final_audio = CompositeAudioClip([clip.audio.volumex(0.3), tts_clip])
+                merged_path = output_video.with_name(output_video.stem + "_with_audio.mp4")
+                dur_v = _ffprobe_duration(ffmpeg_bin, str(output_video))
+                dur_t = _ffprobe_duration(ffmpeg_bin, str(tts_file_to_return))
+                has_orig_audio = _has_audio(ffmpeg_bin, str(video_path))
+
+                # H.264 + AAC çıkış (tarayıcı dostu)
+                if tts_fit_mode == "extend" and dur_t > dur_v:
+                    # Videoyu TTS kadar uzat (son kareyi dondur)
+                    extra = max(dur_t - dur_v, 0.0)
+                    if mix_with_original and has_orig_audio:
+                        # orijinal sesi de pad'leyip TTS ile karıştır
+                        fc = (
+                            f"[0:v]tpad=stop_mode=clone:stop_duration={extra:.3f}[vpad];"
+                            f"[1:a]apad=pad_dur={extra:.3f}[a1];"
+                            f"[2:a]anull[a2];"
+                            f"[a1][a2]amix=inputs=2:duration=longest:weights=0.3|1.0[aout]"
+                        )
+                        cmd = [
+                            ffmpeg_bin, "-y",
+                            "-i", str(output_video),        # 0: işlenmiş video (sessiz)
+                            "-i", str(video_path),          # 1: orijinal video (vars. ses)
+                            "-i", str(tts_file_to_return),  # 2: tts
+                            "-filter_complex", fc,
+                            "-map", "[vpad]", "-map", "[aout]",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "192k",
+                            "-movflags", "+faststart",
+                            str(merged_path)
+                        ]
                     else:
-                        final_audio = tts_clip
-                    final_audio = final_audio.set_duration(clip.duration)
-                    merged_path = output_video.with_name(output_video.stem + "_with_audio.mp4")
-                    clip.set_audio(final_audio).write_videofile(
-                        str(merged_path), codec="libx264", audio_codec="aac", fps=int(fps)
-                    )
-                    output_video = merged_path
-                except Exception as e:
-                    info_text += f"\nAudio embedding error: {e}"
+                        # Sadece TTS; videoyu uzat, TTS’yi aynen koy
+                        fc = f"[0:v]tpad=stop_mode=clone:stop_duration={extra:.3f}[vpad]"
+                        cmd = [
+                            ffmpeg_bin, "-y",
+                            "-i", str(output_video),        # 0
+                            "-i", str(tts_file_to_return),  # 1
+                            "-filter_complex", fc,
+                            "-map", "[vpad]", "-map", "1:a:0",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "192k",
+                            "-movflags", "+faststart",
+                            str(merged_path)
+                        ]
+                else:
+                    # TTS’yi videonun süresine kırp + yumuşak fade-out
+                    fade_start = max(dur_v - 1.0, 0.0)
+                    if mix_with_original and has_orig_audio:
+                        fc = (
+                            f"[1:a]atrim=0:{dur_v:.3f},afade=t=out:st={fade_start:.3f}:d=1[a1];"
+                            f"[0:a]atrim=0:{dur_v:.3f}[a0];"
+                            f"[a0][a1]amix=inputs=2:duration=first:weights=0.3|1.0[aout]"
+                        )
+                        cmd = [
+                            ffmpeg_bin, "-y",
+                            "-i", str(video_path),          # 0: orijinal (sesi alacağız)
+                            "-i", str(tts_file_to_return),  # 1: tts
+                            "-i", str(output_video),        # 2: video (ses yok)
+                            "-filter_complex", fc,
+                            "-map", "2:v:0", "-map", "[aout]",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "192k",
+                            "-movflags", "+faststart",
+                            str(merged_path)
+                        ]
+                    else:
+                        fc = f"[1:a]atrim=0:{dur_v:.3f},afade=t=out:st={fade_start:.3f}:d=1[a1]"
+                        cmd = [
+                            ffmpeg_bin, "-y",
+                            "-i", str(output_video),        # 0: video
+                            "-i", str(tts_file_to_return),  # 1: tts
+                            "-filter_complex", fc,
+                            "-map", "0:v:0", "-map", "[a1]",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "192k",
+                            "-movflags", "+faststart",
+                            str(merged_path)
+                        ]
+
+                # print("FFmpeg:", " ".join(cmd))
+                subprocess.run(cmd, check=True)
+                output_video = merged_path
+                tts_file_to_return = None  # Artık ses videoda
+
+            except Exception as e:
+                info_text += f"\nAudio embedding error: {e}"
 
     return info_text, str(output_video), tts_file_to_return
 
-
-# ------------------------------
-# Burada da Gradio arayüzümü kuruyorum:
-# - Videoyu ve ağırlığı yüklüyorum
-# - Bazı parametreleri slider/dropdown ile ayarlıyorum
-# - “Run” ile process_video’yu çağırıyorum
-# ------------------------------
-LANG_CHOICES = [
-    ("English", "en"), ("Turkish", "tr"), ("German", "de"), ("French", "fr"), ("Spanish", "es"),
-    ("Italian", "it"), ("Portuguese", "pt"), ("Polish", "pl"), ("Russian", "ru"), ("Arabic", "ar"),
-]
-
+# ==============================
+# Gradio UI
+# ==============================
 def run_ui():
     with gr.Blocks(fill_height=True, theme=gr.themes.Soft()) as demo:
-        gr.Markdown("# 🛩️ YOLO Video Processor\nBu arayüzle videomu işleyip sonucu anında görebiliyorum.")
+        gr.Markdown("# 🛩️ YOLO Video Processor\nUpload, detect, and get brief specs (Gemini + TTS).")
 
         with gr.Row():
             video_in = gr.Video(label="Input Video", sources=["upload"], interactive=True)
@@ -257,27 +365,36 @@ def run_ui():
         with gr.Row():
             device_sel = gr.Dropdown(["auto", "cpu", "cuda:0"], value="auto", label="Device")
             use_gemini = gr.Checkbox(value=True, label="Use Gemini for brief specs")
-            tts_lang = gr.Dropdown(choices=[c[1] for c in LANG_CHOICES], value="en", label="TTS Language")
+            tts_lang = gr.Dropdown(choices=[c[1] for c in LANG_CHOICES], value="en",
+                                   label="Language (answer + TTS)")
 
         with gr.Row():
             gemini_api_key = gr.Textbox(type="password", label="Gemini API Key (not stored)")
             embed_tts = gr.Checkbox(value=True, label="Embed TTS into output video")
             mix_with_original = gr.Checkbox(value=False, label="Mix original audio (30%) with TTS")
+            tts_fit_mode = gr.Dropdown(choices=["trim", "extend"], value="trim",
+                                       label="If TTS is longer than video")
 
         run_btn = gr.Button("Run", variant="primary")
 
         info = gr.Textbox(label="Info / Specs", lines=8)
-        out_video = gr.Video(label="Processed Video")
-        out_audio = gr.Audio(label="TTS Audio", type="filepath")
+        out_video = gr.Video(label="Processed Video", format="mp4", autoplay=True)
+        out_audio = gr.Audio(label="TTS Audio (if not embedded)", type="filepath")
 
-        # Bu fonksiyonla UI’den gelen dosya yollarını alıp asıl işlem fonksiyonumu çağırıyorum
-        def _wrap(video, weights, *args, progress=gr.Progress()):
+        # progress nesnesi gradio tarafından en sona enjekte edilir; parametreleri tek tek alalım:
+        def _wrap(
+            video, weights,
+            img_size, conf_thr, iou_thr, device_sel,
+            use_gemini, gemini_api_key, tts_lang,
+            embed_tts, mix_with_original, tts_fit_mode,
+            progress=gr.Progress()
+        ):
             if video is None:
                 raise gr.Error("Please upload an input video.")
             if weights is None:
                 raise gr.Error("Please provide YOLO weights (.pt).")
 
-            # Gradio bazen 'name', bazen 'path' döndürüyor; ikisini de destekliyorum
+            # Gradio bazen dict döndürür
             if isinstance(video, (str, Path)):
                 video_path = str(video)
             else:
@@ -293,30 +410,33 @@ def run_ui():
             if not weights_path:
                 raise gr.Error("Invalid weights input.")
 
-            try:
-                return process_video(video_path, weights_path, *args, progress=progress)
-            except Exception as e:
-                # Hata olursa mesajı ekranda göstermeyi tercih ediyorum
-                return (f"Error: {e}", "", "")
+            return process_video(
+                video_path, weights_path,
+                img_size, conf_thr, iou_thr, device_sel,
+                use_gemini, gemini_api_key, tts_lang,
+                embed_tts, mix_with_original, tts_fit_mode,
+                progress=progress
+            )
 
-        # Run butonunu process fonksiyonuma bağlıyorum
         run_btn.click(
             _wrap,
             inputs=[video_in, weights_in, img_size, conf_thr, iou_thr, device_sel,
-                    use_gemini, gemini_api_key, tts_lang, embed_tts, mix_with_original],
-            outputs=[info, out_video, out_audio]
+                    use_gemini, gemini_api_key, tts_lang, embed_tts, mix_with_original, tts_fit_mode],
+            outputs=[info, out_video, out_audio],
         )
 
         gr.Markdown(
-            "**Notlar**\n"
-            "- API key’i burada sadece bu çalıştırma için kullanıyorum, saklamıyorum.\n"
-            "- Ses gömme sorunu yaşarsam `imageio-ffmpeg` veya sistem FFmpeg yolunu kontrol ediyorum.\n"
-            "- Uzun videolarda `Image Size`’ı düşürerek hızı artırıyorum."
+            "**Notes**\n"
+            "- API key is used only for this run; it is not stored.\n"
+            "- Output video is H.264/AAC (`yuv420p`) with `+faststart`, so it plays inline in the browser.\n"
+            "- If TTS is longer than the video, choose *trim* (default) or *extend*.\n"
+            "- For very long videos, lower `Image Size` to speed up inference."
         )
     return demo
 
-
-# Uygulamayı başlatıyorum (public link için share=True diyebilirim)
+# ==============================
+# Main
+# ==============================
 if __name__ == "__main__":
     app = run_ui()
-    app.launch()  # app.launch(share=True) ile herkese açık link de alabilirim
+    app.launch()
