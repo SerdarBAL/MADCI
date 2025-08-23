@@ -13,7 +13,7 @@ dataset_dir = "D:/Serdar Bal/output"       # YOLO dataset çıkış klasörü
 train_ratio = 0.8             # %80 train, %20 val
 
 # ========================
-# ÇIKTI KLASÖRLERİNİ OLUŞTUR
+# ÇIKTI KLASÖRLERİNİ OLUŞTURMA
 # ========================
 labels_dir = os.path.join(dataset_dir, "labels")
 images_out_dir = os.path.join(dataset_dir, "images")
@@ -23,7 +23,7 @@ for split in ["train", "val"]:
     os.makedirs(os.path.join(images_out_dir, split), exist_ok=True)
 
 # ========================
-# TÜM SINIFLARI TOPLA
+# TÜM SINIFLARI TOPLAMA
 # ========================
 all_classes = set()
 for file in os.listdir(data_dir):
@@ -36,7 +36,7 @@ class_to_id = {c: i for i, c in enumerate(classes)}
 print("Sınıf listesi:", class_to_id)
 
 # ========================
-# CSV → YOLO FORMAT DÖNÜŞÜM
+# CSV → YOLO FORMAT DÖNÜŞÜMÜ
 # ========================
 image_label_pairs = []
 
@@ -76,7 +76,7 @@ train_data = image_label_pairs[:split_idx]
 val_data = image_label_pairs[split_idx:]
 
 # ========================
-# DOSYALARI KOPYALA VE YAZ
+# DOSYALARI KOPYALA VE YAZMA
 # ========================
 for split_name, data in [("train", train_data), ("val", val_data)]:
     for img_path, label_content in data:
@@ -87,7 +87,7 @@ for split_name, data in [("train", train_data), ("val", val_data)]:
         with open(os.path.join(labels_dir, split_name, label_name), "w") as f:
             f.write(label_content)
 
-print("✅ Dönüşüm ve veri ayırma tamamlandı.")
+print(" Dönüşüm ve veri ayırma tamamlandı.")
 
 # ========================
 # data.yaml OLUŞTUR
@@ -104,4 +104,5 @@ data_dict = {
 with open(yaml_path, "w") as yaml_file:
     yaml.dump(data_dict, yaml_file)
 
-print(f"✅ data.yaml oluşturuldu: {yaml_path}")
+print(f" data.yaml oluşturuldu: {yaml_path}")
+
