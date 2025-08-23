@@ -18,7 +18,7 @@ The model is based on **YOLOv8**, which includes:
 
 ### Architecture Diagram
 
-![YOLOv8 Architecture](.Images/Network-architecture-diagram-of-YOLOv8n.png)
+![YOLOv8 Architecture](Images/Network-architecture-diagram-of-YOLOv8n.png)
 
 ---
 
@@ -57,15 +57,15 @@ Due to insufficient data in some categories, the dataset was reduced to **51 cla
 
 ### RQ-4 Global Hawk Detection
 
-![RQ-4 Detection](./Ekrangörüntüsü2025-08-23201721.png)
+![RQ-4 Detection](Images/Ekrangörüntüsü2025-08-23201721.png)
 
 ### U-2 Detection
 
-![U-2 Detection](./Ekrangörüntüsü2025-08-23201751.png)
+![U-2 Detection](Images/Ekrangörüntüsü2025-08-23201751.png)
 
 ### F-16 Detection
 
-![F-16 Detection](./Ekrangörüntüsü2025-08-23202000.png)
+![F-16 Detection](Images/Ekrangörüntüsü2025-08-23202000.png)
 
 ---
 
