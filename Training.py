@@ -1,6 +1,6 @@
 from ultralytics import YOLO
 
-"""if __name__ == "__main__":
+if __name__ == "__main__":
     model = YOLO("yolov8n.pt")
     model.train(
         data="D:/Serdar Bal/output/data.yaml",
@@ -9,10 +9,10 @@ from ultralytics import YOLO
         batch=16,
         device=0,
         workers=0  # Windows'ta multiprocessing sorununu azaltır trained my data
-    )"""
+    )
 
 
-"""# Detection için eğittiğin modeli yükle
+#  Yukarıda Detection için eğittiğin modeli yükle
 model = YOLO("C:/Users/visea/runs/detect/train29/weights/best.pt")
 
 # Görsellerde nesne tespiti yap
@@ -183,5 +183,6 @@ if most_common_label:
     tts = gTTS(answer)
     tts.save("aircraft_info.mp3")
     playsound.playsound("aircraft_info.mp3")
+
 
 
