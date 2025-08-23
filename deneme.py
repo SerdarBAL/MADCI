@@ -118,7 +118,7 @@ while True:
 
     if r.boxes is not None and len(r.boxes) > 0:
         boxes = r.boxes
-        # 1) ÇİZ: tüm kutuları çizelim
+        # 1) tüm kutuları çizelim
         for i in range(len(boxes)):
             x1, y1, x2, y2 = boxes.xyxy[i].int().tolist()
             conf = float(boxes.conf[i])
@@ -183,4 +183,5 @@ if most_common_label:
     tts = gTTS(answer)
     tts.save("aircraft_info.mp3")
     playsound.playsound("aircraft_info.mp3")
+
 
