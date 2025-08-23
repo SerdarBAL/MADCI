@@ -34,7 +34,7 @@ I developed a **custom UI** for processing videos:
 
 ### Example Interface
 
-![YOLO Video Processor](.Images/Ekrangörüntüsü2025-08-23201638.png)
+![YOLO Video Processor](Images/Ekrangörüntüsü2025-08-23201638.png)
 
 ---
 
