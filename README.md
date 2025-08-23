@@ -18,7 +18,7 @@ The model is based on **YOLOv8**, which includes:
 
 ### Architecture Diagram
 
-![YOLOv8 Architecture](./Network-architecture-diagram-of-YOLOv8n.png)
+![YOLOv8 Architecture](.Images/Network-architecture-diagram-of-YOLOv8n.png)
 
 ---
 
@@ -34,7 +34,7 @@ I developed a **custom UI** for processing videos:
 
 ### Example Interface
 
-![YOLO Video Processor](./Ekrangörüntüsü2025-08-23201638.png)
+![YOLO Video Processor](.Images/Ekrangörüntüsü2025-08-23201638.png)
 
 ---
 
