@@ -12,7 +12,7 @@ from typing import Tuple, Optional
 import cv2
 import gradio as gr
 
-# (OPSİYONEL) FFmpeg yolu — senin kurulumun:
+# (OPSİYONEL) FFmpeg yolu — benim kurulumum:
 os.environ["FFMPEG_BIN"] = r"C:\Users\visea\Desktop\ffmpeg.exe"
 
 # ==============================
@@ -36,12 +36,13 @@ def _resolve_ffmpeg() -> Optional[str]:
     which = shutil.which("ffmpeg")
     if which:
         return which
-    # 2) Olası yollar (kendine göre ekleyebilirsin)
+        
     candidates = [
         r"C:\Users\visea\Desktop\ffmpeg.exe",
         r"C:\ffmpeg\bin\ffmpeg.exe",
         r"C:\Users\visea\Downloads\ffmpeg\bin\ffmpeg.exe",
     ]
+    
     for c in candidates:
         if Path(c).exists():
             return c
@@ -288,7 +289,7 @@ def process_video(
                             str(merged_path)
                         ]
                     else:
-                        # Sadece TTS; videoyu uzat, TTS’yi aynen koy
+                        # Sadece TTS; videoyu uzat, TTS’yi aynen koyma
                         fc = f"[0:v]tpad=stop_mode=clone:stop_duration={extra:.3f}[vpad]"
                         cmd = [
                             ffmpeg_bin, "-y",
@@ -302,7 +303,7 @@ def process_video(
                             str(merged_path)
                         ]
                 else:
-                    # TTS’yi videonun süresine kırp + yumuşak fade-out
+                    # TTS’yi videonun süresine kırpma + yumuşak fade-out
                     fade_start = max(dur_v - 1.0, 0.0)
                     if mix_with_original and has_orig_audio:
                         fc = (
@@ -440,3 +441,4 @@ def run_ui():
 if __name__ == "__main__":
     app = run_ui()
     app.launch()
+
