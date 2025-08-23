@@ -57,15 +57,15 @@ Due to insufficient data in some categories, the dataset was reduced to **51 cla
 
 ### RQ-4 Global Hawk Detection
 
-![RQ-4 Detection](./827093a3-dec2-4d8a-8802-f32abca06324.png)
+![RQ-4 Detection](./Ekrangörüntüsü2025-08-23201721.png)
 
 ### U-2 Detection
 
-![U-2 Detection](./1e4d4c10-2fff-4bcf-9f42-1c5b00833469.png)
+![U-2 Detection](./Ekrangörüntüsü2025-08-23201751.png)
 
 ### F-16 Detection
 
-![F-16 Detection](./74ab88d4-a2df-47b7-97cd-7f3b3a0c4287.png)
+![F-16 Detection](./Ekrangörüntüsü2025-08-23202000.png)
 
 ---
 
@@ -108,6 +108,3 @@ Project Link: [MADCI GitHub Repository](https://github.com/SerdarBAL/MADCI)
 
 ---
 
-## 📜 License
-
-This project is released under the **MIT License**.
